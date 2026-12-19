@@ -3,6 +3,7 @@ const http = require('node:http');
 const { once } = require('node:events');
 const { duplexPair } = require('node:stream');
 const { test } = require('node:test');
+const { inspect } = require('node:util');
 const axios = require('axios');
 const SharedCountApi = require('..');
 
@@ -79,6 +80,18 @@ function assertRequest(request, method, path, params, body = '') {
     assert.equal(request.body, body);
 }
 
+function assertKeyHidden(error) {
+    const encoded = axios.getUri({ url: '/', params: { apikey: key } }).split('apikey=')[1];
+    for (const [format, output] of [
+        ['JSON.stringify', JSON.stringify(error)],
+        ['util.inspect', inspect(error, { depth: null })],
+        ['toJSON', JSON.stringify(error.toJSON())],
+    ]) {
+        assert.ok(!output.includes(key), `${format} exposed the API key`);
+        assert.ok(!output.includes(encoded), `${format} exposed the encoded API key`);
+    }
+}
+
 test('CommonJS export and legacy constructor select HTTPS API hosts', () => {
     assert.equal(SharedCountApi.name, 'SharedCountApi');
     assert.equal(SharedCountApi, require('../lib/api'));
@@ -112,6 +125,26 @@ for (const [method, path] of [
         assert.ok(response.request);
     });
 }
+
+test('SDK methods keep their HTTP verbs when Axios defaults to POST', async t => {
+    const { client, requests } = await stub(t);
+    const previous = axios.defaults.method;
+    t.after(() => {
+        if (previous === undefined) delete axios.defaults.method;
+        else axios.defaults.method = previous;
+    });
+    axios.defaults.method = 'post';
+
+    await client.quota();
+    await client.usage();
+    await client.get(lookup);
+    await client.getWhiteListedDomains();
+    await client.status();
+    await client.bulkGet(123);
+    await client.bulkPost([lookup]);
+    assert.deepEqual(requests.map(req => req.method),
+        ['GET', 'GET', 'GET', 'GET', 'GET', 'GET', 'POST']);
+});
 
 test('get preserves each URL exactly after one query parse', async t => {
     const { client, requests } = await stub(t);
@@ -188,14 +221,38 @@ test('non-2xx responses reject with Axios errors and the original response data'
     function checkError(status, data) {
         return error => {
             assert.ok(axios.isAxiosError(error));
+            assert.equal(error.message, `Request failed with status code ${status}`);
+            assert.equal(error.code, status === 401 ? 'ERR_BAD_REQUEST' : 'ERR_BAD_RESPONSE');
+            assert.equal(error.status, status);
             assert.equal(error.response.status, status);
             assert.deepEqual(error.response.data, data);
+            assertKeyHidden(error);
             return true;
         };
     }
     await assert.rejects(client.get(lookup), checkError(401, { Error: 'unauthorized' }));
     await assert.rejects(client.bulkPost([lookup]), checkError(503, 'Service unavailable'));
     assert.equal(requests.length, 2);
+});
+
+test('HTTP errors hide the key when an interceptor moves params into the URL', async t => {
+    const { client } = await stub(t, res => {
+        res.statusCode = 401;
+        res.end();
+    });
+    const id = axios.interceptors.request.use(config => {
+        config.url = axios.getUri(config);
+        delete config.params;
+        return config;
+    });
+    t.after(() => axios.interceptors.request.eject(id));
+
+    await assert.rejects(client.quota(), error => {
+        assert.equal(error.response.status, 401);
+        assert.equal(error.config.url, client.url + '/quota');
+        assertKeyHidden(error);
+        return true;
+    });
 });
 
 test('malformed JSON in a successful response remains a string', async t => {
@@ -211,6 +268,7 @@ test('connection resets reject without an HTTP response', async t => {
         assert.ok(axios.isAxiosError(error));
         assert.equal(error.code, 'ECONNRESET');
         assert.equal(error.response, undefined);
+        assertKeyHidden(error);
         return true;
     });
 });
@@ -236,6 +294,7 @@ for (const slowBody of [false, true]) {
             assert.equal(error.code, 'ECONNABORTED');
             assert.equal(error.config.timeout, 150);
             assert.match(error.message, /timeout/);
+            assertKeyHidden(error);
             return true;
         });
     });

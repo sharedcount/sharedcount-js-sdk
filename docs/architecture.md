@@ -25,7 +25,9 @@ The caller extracts `data.bulk_id` from a successful submission and decides when
 
 The helper sets Axios's `timeout` and starts an independent abort timer for the same duration. This also bounds a response that keeps the socket active with small chunks. A `finally` block clears the timer. When the SDK deadline cancels a request, the helper reports an Axios timeout error with code `ECONNABORTED`.
 
-For authenticated requests, the helper rebuilds Axios errors to keep the API key out of serialized request metadata. The error and its response share a limited config and request summary. These retain the method, timeout, URL and path without query strings, and the original lookup or bulk parameters. The live request, socket and underlying cause can contain the full query, so the helper omits them.
+For authenticated requests, the helper rebuilds Axios errors with a limited config and request summary shared by the error and its response. These retain the method, timeout, URL and path without query strings, and lookup or bulk parameters. The live request, socket and underlying cause can contain the full query, so the helper omits them.
+
+The helper captures the key when starting each request. On failure it masks the raw key, common query encodings and the value found in the outgoing path or config URL. It replaces matches with `[REDACTED]` in messages, stacks, request summaries, response status text, headers and nested JSON or text bodies. Empty keys are ignored and strings shorter than four characters are matched only as separate values. An interceptor that throws an ordinary error still produces a non-Axios error. The unauthenticated `status()` method bypasses this sanitization.
 
 The client retains Axios's default status validation and response parsing. A 2xx result returns the complete response, even for an application-level error. Valid JSON is parsed and malformed JSON remains text. Final HTTP errors carry `error.response`, including its status and body. A failed connection may have no response. Use `axios.isAxiosError(error)` to distinguish Axios failures from input validation errors. Never log the entire error or config.
 

@@ -7,7 +7,7 @@ const { inspect } = require('node:util');
 const axios = require('axios');
 const SharedCountApi = require('..');
 
-const key = 'fixture &+=?#%2F雪';
+const key = 'fixture :$,(!)~&+=?/#%2F雪';
 const lookup = 'https://example.com/search?q=a+b&next=x=y#results';
 
 // Keep all HTTP traffic in this test process on loopback, including on proxy setups.
@@ -80,15 +80,24 @@ function assertRequest(request, method, path, params, body = '') {
     assert.equal(request.body, body);
 }
 
+const keyForms = [
+    key,
+    encodeURIComponent(key),
+    axios.getUri({ url: '/', params: { apikey: key } }).split('apikey=')[1],
+    new URLSearchParams({ apikey: key }).toString().slice('apikey='.length),
+];
+
 function assertKeyHidden(error) {
-    const encoded = axios.getUri({ url: '/', params: { apikey: key } }).split('apikey=')[1];
     for (const [format, output] of [
+        ['message', error.message],
+        ['stack', error.stack],
         ['JSON.stringify', JSON.stringify(error)],
         ['util.inspect', inspect(error, { depth: null })],
-        ['toJSON', JSON.stringify(error.toJSON())],
+        ['toJSON', axios.isAxiosError(error) ? JSON.stringify(error.toJSON()) : ''],
     ]) {
-        assert.ok(!output.includes(key), `${format} exposed the API key`);
-        assert.ok(!output.includes(encoded), `${format} exposed the encoded API key`);
+        for (const value of keyForms) {
+            assert.ok(!output.includes(value), `${format} exposed the API key`);
+        }
     }
 }
 
@@ -253,6 +262,133 @@ test('HTTP errors hide the key when an interceptor moves params into the URL', a
         assertKeyHidden(error);
         return true;
     });
+});
+
+test('response interceptor diagnostics hide raw and encoded credentials', async t => {
+    const { client } = await stub(t);
+    const id = axios.interceptors.response.use(response => {
+        const url = axios.getUri(response.config);
+        response.data.diagnostic = { url, parent: response.data };
+        client.apiToken = 'rotated';
+        throw new axios.AxiosError(`Rejected ${url} (${keyForms.join(' | ')})`,
+            'ERR_BAD_RESPONSE', response.config, response.request, response);
+    });
+    t.after(() => axios.interceptors.response.eject(id));
+
+    await assert.rejects(client.bulkGet('batch-' + key), error => {
+        assert.ok(axios.isAxiosError(error));
+        assert.equal(error.code, 'ERR_BAD_RESPONSE');
+        assert.equal(error.status, 200);
+        assertKeyHidden(error);
+        assert.equal(error.config.params.bulk_id, 'batch-[REDACTED]');
+        assert.ok(error.message.includes('/bulk?apikey=[REDACTED]&bulk_id=batch-[REDACTED]'));
+        assert.ok(error.stack.includes(error.message));
+        assert.equal(error.response.data.diagnostic.parent, error.response.data);
+        return true;
+    });
+});
+
+test('plain interceptor errors keep their code and hide the request URL credential', async t => {
+    const { client } = await stub(t);
+    const id = axios.interceptors.response.use(response => {
+        const error = new Error(`Rejected ${axios.getUri(response.config)}`);
+        error.code = 'REJECTED';
+        throw error;
+    });
+    t.after(() => axios.interceptors.response.eject(id));
+
+    await assert.rejects(client.quota(), error => {
+        assert.equal(axios.isAxiosError(error), false);
+        assert.equal(error.code, 'REJECTED');
+        assert.equal(error.message, `Rejected ${client.url}/quota?apikey=[REDACTED]`);
+        assertKeyHidden(error);
+        return true;
+    });
+});
+
+test('HTTP errors hide the exact query value sent by a custom serializer', async t => {
+    const { client } = await stub(t, res => {
+        res.statusCode = 400;
+        res.end(res.req.url);
+    });
+    const id = axios.interceptors.request.use(config => {
+        config.paramsSerializer = {
+            encode: value => encodeURIComponent(value).replace(/%[\dA-F]{2}/g, escape => escape.toLowerCase()),
+        };
+        return config;
+    });
+    t.after(() => axios.interceptors.request.eject(id));
+
+    await assert.rejects(client.usage(), error => {
+        assert.equal(error.response.data, '/v1.0/usage?apikey=[REDACTED]');
+        return true;
+    });
+});
+
+test('HTTP 400 errors redact echoed paths in text, JSON and headers', async t => {
+    const { client } = await stub(t, (res, count) => {
+        res.statusCode = 400;
+        res.setHeader('X-Request-Path', res.req.url);
+        if (count === 1) return res.end(`Invalid path ${res.req.url}`);
+        res.end(JSON.stringify({
+            details: [{ path: res.req.url, values: keyForms }, null, false, 0],
+            reason: 'Invalid batch',
+        }));
+    });
+    function checkError(error) {
+        assert.ok(axios.isAxiosError(error));
+        assert.equal(error.code, 'ERR_BAD_REQUEST');
+        assert.equal(error.status, 400);
+        assert.equal(error.response.status, 400);
+        assertKeyHidden(error);
+        assert.equal(error.response.headers.get('X-Request-Path'), '/v1.0/bulk?apikey=[REDACTED]');
+    }
+    await assert.rejects(client.bulkPost([lookup]), error => {
+        checkError(error);
+        assert.equal(error.response.data, 'Invalid path /v1.0/bulk?apikey=[REDACTED]');
+        return true;
+    });
+    await assert.rejects(client.bulkPost([lookup]), error => {
+        checkError(error);
+        assert.deepEqual(error.response.data, {
+            details: [
+                { path: '/v1.0/bulk?apikey=[REDACTED]', values: keyForms.map(() => '[REDACTED]') },
+                null, false, 0,
+            ],
+            reason: 'Invalid batch',
+        });
+        return true;
+    });
+});
+
+test('empty and short keys leave unrelated diagnostics readable', async t => {
+    const { client } = await stub(t, res => {
+        res.statusCode = 400;
+        res.end(`Invalid request ${res.req.url}`);
+    });
+    for (const value of ['', 'e']) {
+        client.apiToken = value;
+        await assert.rejects(client.quota(), error => {
+            assert.equal(error.message, 'Request failed with status code 400');
+            assert.equal(error.response.data, 'Invalid request /v1.0/quota?apikey=' + (value ? '[REDACTED]' : ''));
+            return true;
+        });
+    }
+});
+
+test('successful responses and unauthenticated status errors retain their data', async t => {
+    const { client, requests } = await stub(t, (res, count) => {
+        res.statusCode = count === 1 ? 200 : 503;
+        res.end(JSON.stringify({ value: key }));
+    });
+    assert.deepEqual((await client.usage()).data, { value: key });
+    await assert.rejects(client.status(), error => {
+        assert.ok(axios.isAxiosError(error));
+        assert.equal(error.status, 503);
+        assert.deepEqual(error.response.data, { value: key });
+        return true;
+    });
+    assertRequest(requests[1], 'GET', '/status', {});
 });
 
 test('malformed JSON in a successful response remains a string', async t => {

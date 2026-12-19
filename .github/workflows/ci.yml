@@ -1,0 +1,31 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [18, 20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm pack --dry-run
+      - name: Install and load the packed CommonJS client
+        run: |
+          package=$(npm pack --silent)
+          consumer=$(mktemp -d)
+          npm install --prefix "$consumer" --ignore-scripts --no-audit "./$package"
+          cd "$consumer"
+          node -e 'const Client = require("sharedcount"); new Client()'

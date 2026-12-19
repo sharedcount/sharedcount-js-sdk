@@ -69,6 +69,7 @@ For bulk lookups, await submission before reading `submission.data.bulk_id`. Pas
 - Axios 1.x resolves 2xx responses, including API error payloads. Inspect `res.data` before using it. Invalid JSON still comes back as a string under Axios's default parsing rules.
 - A final non-2xx response rejects with an Axios error. Inspect `error.response.status` and `error.response.data` when available. Transport errors can lack a response. The new 30-second default deadline rejects with code `ECONNABORTED`. The SDK does not retry.
 - On authenticated failures, the SDK replaces the API key and its common URL-encoded forms with `[REDACTED]` in error messages, stacks, request summaries, response headers and response data, including nested strings. Successful responses and unauthenticated `status()` errors are unchanged.
+- If an interceptor rejects an authenticated request with an Axios response, the SDK throws an `Error` with `error.status` and a sanitized `error.response`. Read the body from `error.response.data`. Other non-Error rejections become an `Error` with a redacted copy in `error.rejection`. A rejected string or an object's string `message` also supplies the redacted error message. If the SDK cannot safely read the rejection, it throws a generic `Error` without the original value.
 - Avoid logging entire errors, request URLs, configs or responses. They can still contain customer URLs and other sensitive data. Successful responses include the API key in `config.params`.
 
 ## Development

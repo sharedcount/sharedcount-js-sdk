@@ -87,7 +87,7 @@ const keyForms = [
     new URLSearchParams({ apikey: key }).toString().slice('apikey='.length),
 ];
 
-function assertKeyHidden(error) {
+function assertKeyHidden(error, forms = keyForms) {
     for (const [format, output] of [
         ['message', error.message],
         ['stack', error.stack],
@@ -95,7 +95,7 @@ function assertKeyHidden(error) {
         ['util.inspect', inspect(error, { depth: null })],
         ['toJSON', axios.isAxiosError(error) ? JSON.stringify(error.toJSON()) : ''],
     ]) {
-        for (const value of keyForms) {
+        for (const value of forms) {
             assert.ok(!output.includes(value), `${format} exposed the API key`);
         }
     }
@@ -302,6 +302,112 @@ test('plain interceptor errors keep their code and hide the request URL credenti
         assert.equal(error.code, 'REJECTED');
         assert.equal(error.message, `Rejected ${client.url}/quota?apikey=[REDACTED]`);
         assertKeyHidden(error);
+        return true;
+    });
+});
+
+test('a rejected Axios response keeps HTTP details without live request internals', async t => {
+    const { client } = await stub(t, res => {
+        res.statusCode = 401;
+        res.setHeader('X-Request-Path', res.req.url);
+        res.end(JSON.stringify({ reason: 'unauthorized', values: keyForms }));
+    });
+    const id = axios.interceptors.response.use(undefined, error => Promise.reject(error.response));
+    t.after(() => axios.interceptors.response.eject(id));
+
+    await assert.rejects(client.get(lookup), error => {
+        assert.ok(error instanceof Error);
+        assertKeyHidden(error);
+        assert.equal(error.status, 401);
+        assert.equal(error.response.status, 401);
+        assert.deepEqual(error.response.data, {
+            reason: 'unauthorized', values: keyForms.map(() => '[REDACTED]'),
+        });
+        assert.deepEqual(error.response.config.params, { url: lookup });
+        assert.deepEqual(error.response.request, { method: 'GET', path: '/v1.0/' });
+        return true;
+    });
+});
+
+test('plain object rejections redact names and nested values without copying serialization hooks', async t => {
+    const { client } = await stub(t);
+    const reason = {
+        message: 'Denied ' + keyForms[1],
+        details: [{ [key]: keyForms }],
+        toJSON: () => key,
+        [inspect.custom]: () => key,
+    };
+    reason.self = reason;
+    const id = axios.interceptors.response.use(() => Promise.reject(reason));
+    t.after(() => axios.interceptors.response.eject(id));
+
+    await assert.rejects(client.usage(), error => {
+        assert.ok(error instanceof Error);
+        assertKeyHidden(error);
+        assert.equal(error.message, 'Denied [REDACTED]');
+        assert.deepEqual(error.rejection.details, [{ '[REDACTED]': keyForms.map(() => '[REDACTED]') }]);
+        return true;
+    });
+});
+
+test('string rejections use the redacted string as the error message and leave status unchanged', async t => {
+    const { client } = await stub(t);
+    const lowercase = encodeURIComponent(key).replace(/%[\dA-F]{2}/g, escape => escape.toLowerCase());
+    const forms = [...keyForms, lowercase];
+    const reason = 'Rejected ' + forms.join(' | ');
+    const id = axios.interceptors.response.use(() => Promise.reject(reason));
+    t.after(() => axios.interceptors.response.eject(id));
+
+    await assert.rejects(client.quota(), error => {
+        assert.ok(error instanceof Error);
+        assertKeyHidden(error, forms);
+        assert.equal(error.message, 'Rejected ' + forms.map(() => '[REDACTED]').join(' | '));
+        assert.equal(error.rejection, error.message);
+        return true;
+    });
+    await assert.rejects(client.status(), value => value === reason);
+});
+
+test('a getter that throws during sanitization cannot expose the original credential', async t => {
+    const { client } = await stub(t);
+    const id = axios.interceptors.response.use(() => Promise.reject({
+        get details() { throw new Error(key); },
+    }));
+    t.after(() => axios.interceptors.response.eject(id));
+
+    await assert.rejects(client.usage(), error => {
+        assertKeyHidden(error);
+        assert.equal(error.message, 'SharedCount request failed');
+        return true;
+    });
+});
+
+test('array and primitive rejections produce safe, serializable errors', async t => {
+    const { client } = await stub(t);
+    const reasons = [keyForms, null, undefined, false, 0, 42n, Symbol(key)];
+    const id = axios.interceptors.response.use(() => Promise.reject(reasons.shift()));
+    t.after(() => axios.interceptors.response.eject(id));
+
+    while (reasons.length) {
+        await assert.rejects(client.quota(), error => {
+            assert.ok(error instanceof Error);
+            assertKeyHidden(error);
+            return true;
+        });
+    }
+});
+
+test('responses nested in rejected arrays omit the original config and request', async t => {
+    const { client } = await stub(t);
+    const id = axios.interceptors.response.use(response => Promise.reject([response]));
+    t.after(() => axios.interceptors.response.eject(id));
+
+    await assert.rejects(client.quota(), error => {
+        assertKeyHidden(error);
+        const [response] = error.rejection;
+        assert.equal(response.status, 200);
+        assert.deepEqual(response.data, { ok: true });
+        assert.ok(!('config' in response || 'request' in response));
         return true;
     });
 });

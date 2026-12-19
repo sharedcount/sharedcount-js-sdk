@@ -29,6 +29,8 @@ For authenticated requests, the helper rebuilds Axios errors with a limited conf
 
 The helper captures the key when starting each request. On failure it masks the raw key, common query encodings and the value found in the outgoing path or config URL. It replaces matches with `[REDACTED]` in messages, stacks, request summaries, response status text, headers and nested JSON or text bodies. Empty keys are ignored and strings shorter than four characters are matched only as separate values. An interceptor that throws an ordinary error still produces a non-Axios error. The unauthenticated `status()` method bypasses this sanitization.
 
+If an interceptor rejects with a response directly, the helper wraps it in an `Error` and applies the same request and config summaries to `error.response`. Other non-Error values appear in `error.rejection`. The helper copies enumerable string fields, drops callable hooks, converts symbols and bigints to strings and substitutes `[Repeated]` for repeated object references. Nested responses omit request and config internals. If reading a rejection throws, the caller receives a generic error with no original value attached.
+
 The client retains Axios's default status validation and response parsing. A 2xx result returns the complete response, even for an application-level error. Valid JSON is parsed and malformed JSON remains text. Final HTTP errors carry `error.response`, including its status and body. A failed connection may have no response. Use `axios.isAxiosError(error)` to distinguish Axios failures from input validation errors. Never log the entire error or config.
 
 ## Testing and packaging

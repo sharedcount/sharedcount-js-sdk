@@ -1,28 +1,37 @@
 const SharedCountApi = require('../');
-let sharedCountApiInstance = new SharedCountApi(YOUR_API_KEY);
 
-//Return share counts for a URL.
-var urlGetResponse = sharedCountApiInstance.get(url);
+async function main() {
+    const apiKey = process.env.SHAREDCOUNT_API_KEY;
+    if (!apiKey) {
+        throw new Error('Set SHAREDCOUNT_API_KEY before running this example.');
+    }
+    const client = new SharedCountApi(apiKey);
+    const urls = [
+        'https://example.com/?a=1&b=two+three#section',
+        'https://example.org/hello%20world',
+    ];
 
-//Post a large number of URLs all at once to calculate bulk social counts.
-//Get bulk_id from bulk post response, then using bulkGet to get result
-var urls = ['url1', 'url2'];
+    const counts = await client.get(urls[0]);
+    console.log(counts.data);
 
-var bulkPostResponse = sharedCountApiInstance.bulkPost(urls);
+    const submission = await client.bulkPost(urls);
+    const bulkId = submission.data?.bulk_id;
+    if (bulkId == null) {
+        throw new Error('No bulk ID returned.');
+    }
+    // Check once. Large jobs may still be processing.
+    const result = await client.bulkGet(bulkId);
+    console.log(result.data);
 
-var bulkId = bulkPostResponse.data.bulk_id;
+    console.log((await client.usage()).data);
+    console.log((await client.quota()).data);
+    console.log((await client.getWhiteListedDomains()).data);
+    console.log((await client.status()).data);
+}
 
-var bulkResponse = sharedCountApiInstance.bulkGet(bulkId);
-
-//Return historical quota usage information.
-var usage = sharedCountApiInstance.usage();
-
-//Return information about your quota allocation for the day.
-var quota = sharedCountApiInstance.quota();
-
-//Return a list of domains added to your domain whitelist, and whether the domain whitelist is currently being enforced.
-var domainWhiteList = sharedCountApiInstance.getWhiteListedDomains();
-
-//Check to see if the SharedCount API is currently up.
-var status = sharedCountApiInstance.status();
-
+main().catch(error => {
+    // Raw Axios errors can include the API key in the request config.
+    const detail = error.isAxiosError ? error.response?.status ?? error.code : error.message;
+    console.error('SharedCount example failed', detail);
+    process.exitCode = 1;
+});

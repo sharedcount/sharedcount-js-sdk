@@ -1,0 +1,242 @@
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const { once } = require('node:events');
+const { duplexPair } = require('node:stream');
+const { test } = require('node:test');
+const axios = require('axios');
+const SharedCountApi = require('..');
+
+const key = 'fixture &+=?#%2F雪';
+const lookup = 'https://example.com/search?q=a+b&next=x=y#results';
+
+// Keep all HTTP traffic in this test process on loopback, including on proxy setups.
+axios.defaults.proxy = false;
+axios.interceptors.request.use(config => {
+    const target = new URL(config.url);
+    assert.equal(target.protocol, 'http:');
+    assert.equal(target.hostname, '127.0.0.1');
+    config.maxRedirects = 0;
+    return config;
+});
+
+async function listen(t, server) {
+    try {
+        server.listen(0, '127.0.0.1');
+        await once(server, 'listening');
+        return server.address().port;
+    } catch (error) {
+        // In restricted Node 22+ sandboxes, feed the same HTTP server in memory.
+        if (error.code !== 'EPERM' || !duplexPair) throw error;
+        const agent = new http.Agent();
+        agent.createConnection = () => {
+            const [client, peer] = duplexPair();
+            client.setTimeout = () => client;
+            client.on('close', () => peer.destroy());
+            peer.on('close', () => client.destroy());
+            server.emit('connection', peer);
+            return client;
+        };
+        axios.defaults.httpAgent = agent;
+        t.after(() => {
+            delete axios.defaults.httpAgent;
+            agent.destroy();
+        });
+        return 80;
+    }
+}
+
+async function stub(t, reply = res => res.end('{"ok":true}'), options) {
+    const requests = [];
+    const server = http.createServer(async (req, res) => {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const url = new URL(req.url, 'http://127.0.0.1');
+        requests.push({
+            method: req.method,
+            path: url.pathname,
+            query: [...url.searchParams],
+            body: Buffer.concat(chunks).toString(),
+            contentType: req.headers['content-type'],
+        });
+        res.setHeader('Content-Type', 'application/json');
+        reply(res, requests.length);
+    });
+    const port = await listen(t, server);
+    t.after(() => {
+        server.close();
+        server.closeAllConnections();
+    });
+
+    const client = new SharedCountApi(key, 'api', options);
+    client.url = `http://127.0.0.1:${port}/v1.0`;
+    return { client, requests };
+}
+
+function assertRequest(request, method, path, params, body = '') {
+    assert.equal(request.method, method);
+    assert.equal(request.path, '/v1.0' + path);
+    assert.deepEqual(request.query.slice().sort(), Object.entries(params).sort());
+    assert.equal(request.body, body);
+}
+
+test('CommonJS export and legacy constructor select HTTPS API hosts', () => {
+    assert.equal(SharedCountApi.name, 'SharedCountApi');
+    assert.equal(SharedCountApi, require('../lib/api'));
+    const client = new SharedCountApi(key);
+    assert.equal(client.url, 'https://api.sharedcount.com/v1.0');
+    assert.equal(client.apiToken, key);
+    assert.equal(new SharedCountApi(key, 'custom-1').url, 'https://custom-1.sharedcount.com/v1.0');
+});
+
+test('a subdomain cannot override the host with URL syntax', () => {
+    for (const value of ['bad.example/path', 'bad.example?', 'bad.example#', 'api@bad', 'bad\\path']) {
+        assert.throws(() => new SharedCountApi(key, value), /subdomain/);
+    }
+});
+
+for (const [method, path] of [
+    ['quota', '/quota'],
+    ['usage', '/usage'],
+    ['getWhiteListedDomains', '/domain_whitelist'],
+    ['status', '/status'],
+]) {
+    test(`${method} returns the full Axios response`, async t => {
+        const { client, requests } = await stub(t);
+        const response = await client[method]();
+        assert.equal(requests.length, 1);
+        assertRequest(requests[0], 'GET', path, method === 'status' ? {} : { apikey: key });
+        assert.equal(response.status, 200);
+        assert.deepEqual(response.data, { ok: true });
+        assert.equal(response.headers['content-type'], 'application/json');
+        assert.equal(response.config.timeout, 30000);
+        assert.ok(response.request);
+    });
+}
+
+test('get preserves each URL exactly after one query parse', async t => {
+    const { client, requests } = await stub(t);
+    const urls = [
+        lookup,
+        'https://example.org/a b/€?q=雪☃&lang=عربي#é',
+        'https://例え.テスト/🚀?url=https://example.com/?x=1&apikey=extra',
+        'https://example.com/%2F%23%25?a=%2B+%20%26&b=%3D#%3F',
+        'https://example.org/100%?x[]=+&flag&x=two words',
+        new String(lookup),
+    ];
+    for (const url of urls) {
+        const res = await client.get(url);
+        assert.equal(res.status, 200);
+        assert.deepEqual(res.data, { ok: true });
+        assert.equal(res.config.timeout, 30000);
+        assertRequest(requests.at(-1), 'GET', '/', { apikey: key, url: String(url) });
+    }
+    assert.equal(requests.length, urls.length);
+});
+
+test('invalid lookup and bulk inputs reject asynchronously without a request', async t => {
+    const { client, requests } = await stub(t);
+    for (const value of [undefined, null, '', new String(''), false, true, 0, 42, {}, [lookup]]) {
+        await assert.rejects(client.get(value), { message: 'Url must be a string' });
+    }
+    for (const value of [undefined, null, lookup, {}]) {
+        await assert.rejects(client.bulkPost(value), { message: 'Array must be provided' });
+    }
+    assert.equal(requests.length, 0);
+});
+
+test('bulkPost sends plain text and bulkGet polls with the returned ID exactly once', async t => {
+    const bulkId = 'batch +&=?/#%2F雪';
+    const urls = [lookup, 'https://example.org/雪?q=%2B#two words'];
+    const { client, requests } = await stub(t, (res, count) => {
+        res.statusCode = count === 1 ? 202 : 200;
+        res.end(JSON.stringify(count === 1 ? { bulk_id: bulkId } : { complete: true }));
+    }, { timeout: 5000 });
+
+    const submission = await client.bulkPost(urls);
+    assert.equal(submission.status, 202);
+    assert.equal(submission.data.bulk_id, bulkId);
+    assert.equal(submission.config.timeout, 5000);
+    assertRequest(requests[0], 'POST', '/bulk', { apikey: key }, urls.join('\n'));
+    assert.equal(requests[0].contentType, 'text/plain');
+
+    const poll = await client.bulkGet(submission.data.bulk_id);
+    assert.equal(poll.status, 200);
+    assert.deepEqual(poll.data, { complete: true });
+    assert.equal(poll.config.timeout, 5000);
+    assertRequest(requests[1], 'GET', '/bulk', { apikey: key, bulk_id: bulkId });
+    assert.equal(requests.length, 2);
+});
+
+test('numeric bulk IDs and empty bulk arrays retain the legacy wire format', async t => {
+    const { client, requests } = await stub(t);
+    await client.bulkGet(123);
+    await client.bulkPost([]);
+    assertRequest(requests[0], 'GET', '/bulk', { apikey: key, bulk_id: '123' });
+    assertRequest(requests[1], 'POST', '/bulk', { apikey: key });
+});
+
+test('2xx API error payloads remain available in response.data', async t => {
+    const { client } = await stub(t, res => res.end('{"Error":"quota exceeded"}'));
+    assert.deepEqual((await client.quota()).data, { Error: 'quota exceeded' });
+});
+
+test('non-2xx responses reject with Axios errors and the original response data', async t => {
+    const { client, requests } = await stub(t, (res, count) => {
+        res.statusCode = count === 1 ? 401 : 503;
+        res.end(count === 1 ? '{"Error":"unauthorized"}' : 'Service unavailable');
+    });
+    function checkError(status, data) {
+        return error => {
+            assert.ok(axios.isAxiosError(error));
+            assert.equal(error.response.status, status);
+            assert.deepEqual(error.response.data, data);
+            return true;
+        };
+    }
+    await assert.rejects(client.get(lookup), checkError(401, { Error: 'unauthorized' }));
+    await assert.rejects(client.bulkPost([lookup]), checkError(503, 'Service unavailable'));
+    assert.equal(requests.length, 2);
+});
+
+test('malformed JSON in a successful response remains a string', async t => {
+    const { client } = await stub(t, res => res.end('{"broken":'));
+    const result = await client.status();
+    assert.equal(result.status, 200);
+    assert.equal(result.data, '{"broken":');
+});
+
+test('connection resets reject without an HTTP response', async t => {
+    const { client } = await stub(t, res => res.destroy());
+    await assert.rejects(client.usage(), error => {
+        assert.ok(axios.isAxiosError(error));
+        assert.equal(error.code, 'ECONNRESET');
+        assert.equal(error.response, undefined);
+        return true;
+    });
+});
+
+test('invalid timeouts cannot disable or overflow the timer', () => {
+    for (const timeout of [0, -1, 1.5, Infinity, NaN, 2147483648, null, '1']) {
+        assert.throws(() => new SharedCountApi(key, undefined, { timeout }), RangeError);
+    }
+});
+
+for (const slowBody of [false, true]) {
+    test(`timeout covers ${slowBody ? 'a streaming body' : 'a stalled request'}`, { timeout: 3000 }, async t => {
+        const { client } = await stub(t, res => {
+            if (slowBody) {
+                res.write('[');
+                const interval = setInterval(() => res.write(' '), 10);
+                res.on('close', () => clearInterval(interval));
+            }
+        }, { timeout: 150 });
+
+        await assert.rejects(client.quota(), error => {
+            assert.ok(axios.isAxiosError(error));
+            assert.equal(error.code, 'ECONNABORTED');
+            assert.equal(error.config.timeout, 150);
+            assert.match(error.message, /timeout/);
+            return true;
+        });
+    });
+}

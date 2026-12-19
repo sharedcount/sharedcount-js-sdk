@@ -1,17 +1,84 @@
 # SharedCount JavaScript SDK
 
-**Legacy client, unarchived on GitHub.** The default branch ends at `e240e7c` (May 2020). No first-party production host or current registry publication was verified. This package runs inside a consumer's Node application and talks over HTTPS to [the SharedCount API](https://github.com/sharedcount/sharedcount-hetzner).
+A CommonJS client for the SharedCount v1.0 API. Use it in a Node.js application that can keep the API key private. Each method returns a promise for the **full Axios response**. Read the payload from `res.data`.
 
-[index.js](index.js) exports the CommonJS `SharedCountApi` class from [lib/api.js](lib/api.js). `examples/` contains historical usage. The constructor accepts an API key and an optional SharedCount subdomain, defaulting to `api`. Methods cover URL counts, quota, usage, whitelist, status and bulk submission/polling against `/v1.0`. Calls return Axios responses; bulk submission is newline-separated plaintext.
+## Installation
 
-## Local validation and release
+Use Node.js 18 or later. Run `npm pack` in this checkout, then install the resulting tarball from your application's directory, substituting the local path.
 
 ```sh
-npm ci --ignore-scripts
-node --check lib/api.js
-node -e "console.log(typeof require('./index'))"
+npm install /path/to/sharedcount-js-sdk/sharedcount-1.0.0.tgz
 ```
 
-[package.json](package.json) declares package `sharedcount` version `1.0.0` and Axios `^0.19.2`. The test script is a failing scaffold, and the checkout has no build or publish workflow. The lockfile comes from an older npm generation. Review the package and dependency audit before any registry release. Verify registry ownership and current compatibility separately.
+The package name is `sharedcount`. Registry ownership and availability of this revision have not been verified. For development in this repository, use `npm ci` and `require('./')` from the checkout root.
 
-Pass the API key at runtime from the caller's secret store, for example via its `SHAREDCOUNT_API_KEY` environment variable. The SDK itself does not load that variable. The lookup URL is concatenated into the query, so caller-side encoding is necessary for URLs with query delimiters. The checked-in string guard is ineffective for truthy non-string values. Avoid logging Axios request configs containing `apikey`.
+## Look up a URL
+
+Supply `SHAREDCOUNT_API_KEY` through your application's secret store. The example reads it and passes it to the constructor. The SDK itself does not read the key from the environment.
+
+```js
+const SharedCountApi = require('sharedcount');
+
+async function main() {
+    const key = process.env.SHAREDCOUNT_API_KEY;
+    if (!key) {
+        console.error('Set SHAREDCOUNT_API_KEY before running the example.');
+        process.exitCode = 1;
+        return;
+    }
+
+    const client = new SharedCountApi(key);
+    const res = await client.get('https://example.com/a%20b?x=1&y=a+b#section');
+    console.log(res.data);
+}
+
+main().catch(error => {
+    console.error('Lookup failed', error.response?.status ?? error.code ?? 'Unknown error');
+    process.exitCode = 1;
+});
+```
+
+Pass the URL exactly as you want SharedCount to receive it. Axios encodes it once as a query value. The SDK never decodes input. Existing escapes such as `%20`, literal plus signs, spaces, Unicode, nested queries and fragments survive the outer query parse. If you previously applied `encodeURIComponent` to the entire URL as a workaround, remove that step. API keys and bulk IDs also use structured query parameters.
+
+## Configuration
+
+`new SharedCountApi(apiToken, subDomain = "api", { timeout = 30000 } = {})` keeps the original one- and two-argument forms. The default base URL is `https://api.sharedcount.com/v1.0`. Supply only the subdomain, for example `"api"`. The client rejects URL syntax in this argument to keep credentials on a SharedCount host. Use dot-separated labels containing ASCII letters, digits and hyphens.
+
+The optional third argument sets the per-request deadline in milliseconds, including time spent reading the body. For example, use `new SharedCountApi(key, undefined, { timeout: 5000 })` for five seconds on the default host. The constructor throws a `RangeError` for values outside the integer range 1–2,147,483,647. Zero cannot disable the deadline.
+
+## Methods
+
+| Method | Purpose |
+| --- | --- |
+| `get(url)` | Look up share counts for one URL. |
+| `quota()` | Read the daily quota allocation. |
+| `usage()` | Read historical quota usage. |
+| `getWhiteListedDomains()` | Read the domain whitelist and its enforcement state. |
+| `status()` | Check service status without sending the API key. |
+| `bulkPost(urls)` | Submit an array of URLs as newline-separated plain text. |
+| `bulkGet(bulkId)` | Check a submitted job once. |
+
+For bulk lookups, await submission before reading `submission.data.bulk_id`. Pass that ID to `client.bulkGet(id)`. A job may still be processing. Your application controls subsequent polls.
+
+[examples/index.js](examples/index.js) demonstrates all seven methods. Running `node examples/index.js` from a configured checkout makes live calls and can consume quota. The test suite runs separately and needs no credentials.
+
+## Compatibility and errors
+
+- `get()` accepts nonempty strings and boxed strings such as `new String(url)`. Empty strings and other types now reject with `Url must be a string`. Pass `url.href` for a WHATWG URL object. The SDK does not validate the URL's syntax.
+- `bulkPost()` still rejects non-arrays with `Array must be provided`. It joins array entries with a single line feed, without query encoding or an added trailing newline. Supply one URL per element.
+- Axios 1.x resolves 2xx responses, including API error payloads. Inspect `res.data` before using it. Invalid JSON still comes back as a string under Axios's default parsing rules.
+- A final non-2xx response rejects with an Axios error. Inspect `error.response.status` and `error.response.data` when available. Transport errors can lack a response. The new 30-second default deadline rejects with code `ECONNABORTED`. The SDK does not retry.
+- Avoid logging raw errors, request URLs, configs or complete responses. They can contain the API key and customer URLs. Axios 1.x keeps query values in `config.params` instead of embedding them in `config.url`.
+
+## Development
+
+```sh
+npm ci
+npm run check
+npm test
+npm pack --dry-run
+```
+
+Tests use Node's built-in test runner and a local HTTP stub. CI checks Node 18, 20, 22 and 24 on pushes and pull requests. There is no compilation or publishing step. See [architecture and release notes](docs/architecture.md) for the request flow, test isolation and package checks.
+
+The package retains its ISC license.

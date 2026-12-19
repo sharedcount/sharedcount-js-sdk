@@ -1,0 +1,48 @@
+# SharedCount client architecture
+
+## Modules and request flow
+
+- `index.js` exports the `SharedCountApi` class directly via CommonJS. Consumers instantiate it with `new`.
+- `lib/api.js` owns the API methods, request configuration and validation. The instance retains the public `apiToken` and `url` fields and a private timeout. The constructor builds `https://<subDomain>.sharedcount.com/v1.0`. Never set `url` from untrusted input because requests to that destination can include the key.
+- `examples/index.js` is a standalone live example. Only the example reads `SHAREDCOUNT_API_KEY`.
+- `test/api.test.js` imports the package entry point and tests the HTTP exchange with Axios installed.
+
+Every public method is asynchronous. The private request helper appends a fixed path to the base URL, supplies the authentication parameter unless explicitly disabled, and calls `axios.request`. Axios handles query serialization. The client passes the original URL value, including any percent escapes, without decoding or pre-encoding it. Keys and bulk IDs are converted to scalar strings to preserve the old wire format for values such as numeric IDs.
+
+| Method | Verb | Path relative to `/v1.0` | Query parameters | Body |
+| --- | --- | --- | --- | --- |
+| `get(url)` | GET | `/` | `apikey`, `url` | None |
+| `quota()` | GET | `/quota` | `apikey` | None |
+| `usage()` | GET | `/usage` | `apikey` | None |
+| `getWhiteListedDomains()` | GET | `/domain_whitelist` | `apikey` | None |
+| `status()` | GET | `/status` | None | None |
+| `bulkPost(urls)` | POST | `/bulk` | `apikey` | `text/plain`, joined with LF |
+| `bulkGet(bulkId)` | GET | `/bulk` | `apikey`, `bulk_id` | None |
+
+The caller extracts `data.bulk_id` from a successful submission and decides when to poll. Empty arrays still produce an empty body. No automatic retries or polling occur. A timeout during submission does not establish whether the service accepted the job.
+
+## Deadlines and errors
+
+The helper sets Axios's `timeout` and starts an independent abort timer for the same duration. This also bounds a response that keeps the socket active with small chunks. A `finally` block clears the timer. When the SDK deadline cancels a request, the helper reports an Axios timeout error with code `ECONNABORTED`, config and request. All other Axios errors propagate unchanged.
+
+The client retains Axios's default status validation and response parsing. A 2xx result returns the complete response, even for an application-level error. Valid JSON is parsed and malformed JSON remains text. Final HTTP errors carry `error.response`, including its status and body. A failed connection may have only an error code and request. Use `axios.isAxiosError(error)` to distinguish Axios failures from input validation errors. Never log the entire error or config.
+
+## Testing and packaging
+
+Run `npm ci`, `npm run check`, `npm test` and `npm pack --dry-run` in the checkout. No build or test dependencies are required beyond Node, npm and the package dependencies.
+
+The tests replace the instance base URL with a `node:http` server on an ephemeral port at `127.0.0.1`. An interceptor restricts requests to loopback, and the tests disable proxies and redirects. If the OS denies listening with `EPERM` and Node provides `stream.duplexPair`, an in-memory HTTP agent connects the same client and server parsers. Neither mode uses live keys or external HTTP. Tests compare query entries after one parse, including duplicates, and inspect the raw bulk body. They also cover validation, full responses, error payloads, broken connections, and stalled and streaming responses.
+
+The GitHub Actions workflow runs these checks on Node 18, 20, 22 and 24. It also installs a local tarball into a fresh consumer directory and loads `require('sharedcount')`. The package allowlist includes the entry point and client implementation. npm includes the README and manifest automatically.
+
+## Unreleased maintenance changes
+
+- Axios moved from `^0.19.2` to `^1.22.0`. The package declares Node 18 or later and uses a refreshed npm lockfile. Query values now appear in `config.params`. Axios 1.x supplies its own error classes, codes and header objects. Rely on response fields and HTTP status when handling API failures.
+- Remove caller-side escaping of the entire lookup URL. Query delimiters in URLs, keys and bulk IDs now survive one round trip.
+- Requests previously had no SDK deadline. The default is now 30,000 ms. Override it with the optional third constructor argument `{ timeout }`, using an integer from 1 to 2,147,483,647. Invalid timeouts and subdomains containing URL syntax throw during construction.
+- The old lookup guard allowed truthy non-strings. The new guard accepts primitive and boxed nonempty strings and rejects other values before HTTP. The original validation messages, endpoint names, CommonJS export and full response contract remain intact.
+- The package now excludes examples, tests and maintainer files from its tarball. The license remains ISC and the package version is unchanged.
+
+### Before any manual release
+
+This legacy client was unarchived after the May 2020 implementation. Verify the current production host and [SharedCount API contract](https://github.com/sharedcount/sharedcount-hetzner) separately. Local tests exercise the client's wire format only. Confirm registry ownership and package availability, review dependency changes and advisories, and decide on versioning in light of the Node minimum and input checks. Use `npm install` to refresh the lockfile when updating dependencies, review the diff and repeat the clean installation and CI checks. This repository has no release or publishing automation.

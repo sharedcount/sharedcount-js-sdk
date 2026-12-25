@@ -1,0 +1,5 @@
+{
+  "Error": "Please make sure you are using a GET request instead of POST request, and your API key is correct",
+  "Type": "invalid_api_key",
+  "HTTP_Code": 401
+}

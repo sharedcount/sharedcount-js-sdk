@@ -1,24 +1,32 @@
 {
-  "name": "sharedcount",
-  "version": "1.0.0",
+  "name": "sharedcount-sdk",
+  "version": "2.0.0",
   "description": "CommonJS client for the SharedCount API",
   "main": "index.js",
   "files": [
     "index.js",
-    "lib/api.js"
+    "lib/api.js",
+    "lib/errors.js"
   ],
   "engines": {
     "node": ">=18"
   },
   "scripts": {
     "test": "node --test",
-    "check": "node --check index.js && node --check lib/api.js && node --check examples/index.js && node --check test/api.test.js"
+    "check": "node --check index.js && node --check lib/api.js && node --check lib/errors.js && node --check examples/index.js && node --check test/api.test.js && node --check test/fixtures.test.js && node --check test-support/http.js"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/sharedcount/sharedcount-js-sdk.git"
   },
-  "author": "",
+  "author": "SharedCount",
+  "keywords": [
+    "sharedcount",
+    "facebook",
+    "pinterest",
+    "share-counts",
+    "api-client"
+  ],
   "license": "ISC",
   "bugs": {
     "url": "https://github.com/sharedcount/sharedcount-js-sdk/issues"

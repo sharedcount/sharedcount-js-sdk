@@ -1,0 +1,4 @@
+{
+  "Type": "bulk_id_required",
+  "Error": "The bulk_id parameter is required."
+}

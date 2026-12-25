@@ -28,4 +28,4 @@ jobs:
           consumer=$(mktemp -d)
           npm install --prefix "$consumer" --ignore-scripts --no-audit "./$package"
           cd "$consumer"
-          node -e 'const Client = require("sharedcount"); new Client()'
+          node -e 'const Client = require("sharedcount-sdk"); new Client()'

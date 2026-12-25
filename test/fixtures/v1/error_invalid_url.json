@@ -1,0 +1,5 @@
+{
+  "Error": "Not a valid URL.",
+  "Type": "invalid_url",
+  "HTTP_Code": 400
+}

@@ -1,23 +1,31 @@
 # SharedCount JavaScript SDK
 
-A CommonJS client for the SharedCount v1.0 API. Use it in a Node.js application that can keep the API key private. Each method returns a promise for the **full Axios response**. Read the payload from `res.data`.
+`sharedcount-sdk` 2.0.0 is a CommonJS client for the SharedCount v1.0 API. Use it in a Node.js application that can keep the API key private. Each method returns a promise for the **full Axios response**. Read the payload from `res.data`.
+
+SharedCount serves Facebook and Pinterest counts. The client preserves zero counts, nulls and any additional response fields. A historical `Reddit` field passes through like any other unknown key.
 
 ## Installation
 
-Use Node.js 18 or later. Run `npm pack` in this checkout, then install the resulting tarball from your application's directory, substituting the local path.
+Use Node.js 18 or later. The official npm package is `sharedcount-sdk`. The package named `sharedcount` belongs to an unrelated project.
 
 ```sh
-npm install /path/to/sharedcount-js-sdk/sharedcount-1.0.0.tgz
+npm install sharedcount-sdk@2.0.0
 ```
 
-The package name is `sharedcount`. Registry ownership and availability of this revision have not been verified. For development in this repository, use `npm ci` and `require('./')` from the checkout root.
+To try 2.0.0 from a checkout before publication, run `npm pack` in the repository and install the resulting tarball from your application's directory.
+
+```sh
+npm install /path/to/sharedcount-js-sdk/sharedcount-sdk-2.0.0.tgz
+```
+
+For development in this repository, use `npm ci` and `require('./')` from the checkout root. See the [2.0.0 changelog](https://github.com/sharedcount/sharedcount-js-sdk/blob/master/CHANGELOG.md) for upgrade notes.
 
 ## Look up a URL
 
 Supply `SHAREDCOUNT_API_KEY` through your application's secret store. The example reads it and passes it to the constructor. The SDK itself does not read the key from the environment.
 
 ```js
-const SharedCountApi = require('sharedcount');
+const SharedCountApi = require('sharedcount-sdk');
 
 async function main() {
     const key = process.env.SHAREDCOUNT_API_KEY;
@@ -60,7 +68,7 @@ The optional third argument sets the per-request deadline in milliseconds, inclu
 
 For bulk lookups, await submission before reading `submission.data.bulk_id`. Pass that ID to `client.bulkGet(id)`. A job may still be processing. Your application controls subsequent polls.
 
-[examples/index.js](examples/index.js) demonstrates all seven methods. Running `node examples/index.js` from a configured checkout makes live calls and can consume quota. The test suite runs separately and needs no credentials.
+[examples/index.js](https://github.com/sharedcount/sharedcount-js-sdk/blob/master/examples/index.js) demonstrates all seven methods. Running `node examples/index.js` from a configured checkout makes live calls and can consume quota. The test suite runs separately and needs no credentials.
 
 ## Compatibility and errors
 
@@ -78,9 +86,10 @@ For bulk lookups, await submission before reading `submission.data.bulk_id`. Pas
 npm ci
 npm run check
 npm test
+node --test --experimental-test-coverage
 npm pack --dry-run
 ```
 
-Tests use Node's built-in test runner and a local HTTP stub. CI checks Node 18, 20, 22 and 24 on pushes and pull requests. There is no compilation or publishing step. See [architecture and release notes](docs/architecture.md) for the request flow, test isolation and package checks.
+Tests use Node's built-in test runner and a local HTTP stub. CI checks Node 18, 20, 22 and 24 on pushes and pull requests. There is no compilation or publishing step. See [architecture and release notes](https://github.com/sharedcount/sharedcount-js-sdk/blob/master/docs/architecture.md) for the request flow, test isolation and package checks.
 
 The package retains its ISC license.

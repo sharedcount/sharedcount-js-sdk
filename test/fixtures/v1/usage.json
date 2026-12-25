@@ -1,0 +1,14 @@
+{
+  "2026-12-24": {
+    "allow_overages": 0,
+    "date": "2026-12-24",
+    "queries": 310,
+    "quota": 1000
+  },
+  "2026-12-25": {
+    "allow_overages": null,
+    "date": "2026-12-25",
+    "queries": 0,
+    "quota": 1000
+  }
+}

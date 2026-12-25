@@ -1,0 +1,7 @@
+{
+  "domains": [
+    "example.org",
+    "blog.example.org"
+  ],
+  "whitelist_domains_enabled": true
+}

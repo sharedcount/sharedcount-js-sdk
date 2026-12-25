@@ -1,0 +1,255 @@
+{
+  "corpus": "sharedcount-api-fixtures",
+  "version": 1,
+  "api_version": "v1.0",
+  "served_providers": [
+    "Facebook",
+    "Pinterest"
+  ],
+  "description": "Shared, language-independent SharedCount v1.0 API response fixtures used identically by the Python, PHP, Node and legacy jQuery client test suites. Each case records the HTTP status and the exact response body file. Clients keep their documented language-specific handling of error statuses (decoded JSON returned vs. rejection).",
+  "cases": [
+    {
+      "id": "lookup_facebook_pinterest",
+      "endpoint": "lookup",
+      "method": "GET",
+      "path": "/v1.0/",
+      "status": 200,
+      "file": "lookup_facebook_pinterest.json",
+      "request": {
+        "query": {
+          "url": "https://example.org/article?q=a+b&lang=en#comments"
+        }
+      }
+    },
+    {
+      "id": "lookup_zero_counts",
+      "endpoint": "lookup",
+      "method": "GET",
+      "path": "/v1.0/",
+      "status": 200,
+      "file": "lookup_zero_counts.json",
+      "request": {
+        "query": {
+          "url": "https://example.org/never-shared"
+        }
+      }
+    },
+    {
+      "id": "lookup_unavailable_provider",
+      "endpoint": "lookup",
+      "method": "GET",
+      "path": "/v1.0/",
+      "status": 200,
+      "file": "lookup_unavailable_provider.json",
+      "request": {
+        "query": {
+          "url": "https://example.org/pinterest-unavailable"
+        }
+      }
+    },
+    {
+      "id": "lookup_null_facebook",
+      "endpoint": "lookup",
+      "method": "GET",
+      "path": "/v1.0/",
+      "status": 200,
+      "file": "lookup_null_facebook.json",
+      "request": {
+        "query": {
+          "url": "https://example.org/facebook-unavailable"
+        }
+      }
+    },
+    {
+      "id": "lookup_unicode_nested_url",
+      "endpoint": "lookup",
+      "method": "GET",
+      "path": "/v1.0/",
+      "status": 200,
+      "file": "lookup_unicode_nested_url.json",
+      "request": {
+        "query": {
+          "url": "https://example.org/café%20menu?next=https://example.net/?a=1&b=2#frag"
+        }
+      }
+    },
+    {
+      "id": "lookup_legacy_reddit_field",
+      "endpoint": "lookup",
+      "method": "GET",
+      "path": "/v1.0/",
+      "status": 200,
+      "file": "lookup_legacy_reddit_field.json",
+      "request": {
+        "query": {
+          "url": "https://example.org/legacy"
+        }
+      },
+      "note": "Historical v1.0 responses could carry a Reddit field. SharedCount serves only Facebook and Pinterest; clients must pass unknown or legacy fields through unchanged as ordinary object/dict keys without depending on them."
+    },
+    {
+      "id": "quota",
+      "endpoint": "quota",
+      "method": "GET",
+      "path": "/v1.0/quota",
+      "status": 200,
+      "file": "quota.json"
+    },
+    {
+      "id": "usage",
+      "endpoint": "usage",
+      "method": "GET",
+      "path": "/v1.0/usage",
+      "status": 200,
+      "file": "usage.json"
+    },
+    {
+      "id": "domain_whitelist",
+      "endpoint": "domain_whitelist",
+      "method": "GET",
+      "path": "/v1.0/domain_whitelist",
+      "status": 200,
+      "file": "domain_whitelist.json",
+      "note": "GET /v1.0/domain_whitelist redirects (301) to /v1.0/user/domain_whitelist; clients follow the redirect."
+    },
+    {
+      "id": "status",
+      "endpoint": "status",
+      "method": "GET",
+      "path": "/v1.0/status",
+      "status": 200,
+      "file": "status.json"
+    },
+    {
+      "id": "bulk_submit",
+      "endpoint": "bulk_submit",
+      "method": "POST",
+      "path": "/v1.0/bulk",
+      "status": 200,
+      "file": "bulk_submit.json",
+      "request": {
+        "content_type": "text/plain",
+        "body_lines": [
+          "https://example.org/first?x=1&y=2",
+          "https://example.org/second#comments"
+        ]
+      }
+    },
+    {
+      "id": "bulk_submit_invalid_urls",
+      "endpoint": "bulk_submit",
+      "method": "POST",
+      "path": "/v1.0/bulk",
+      "status": 200,
+      "file": "bulk_submit_invalid_urls.json",
+      "request": {
+        "content_type": "text/plain",
+        "body_lines": [
+          "https://example.org/first",
+          "not a url"
+        ]
+      }
+    },
+    {
+      "id": "bulk_pending",
+      "endpoint": "bulk_poll",
+      "method": "GET",
+      "path": "/v1.0/bulk",
+      "status": 200,
+      "file": "bulk_pending.json",
+      "request": {
+        "query": {
+          "bulk_id": "5f0c1e2a9b7d4c3e8a1b2c3d4e5f6a7b"
+        }
+      }
+    },
+    {
+      "id": "bulk_complete",
+      "endpoint": "bulk_poll",
+      "method": "GET",
+      "path": "/v1.0/bulk",
+      "status": 200,
+      "file": "bulk_complete.json",
+      "request": {
+        "query": {
+          "bulk_id": "5f0c1e2a9b7d4c3e8a1b2c3d4e5f6a7b"
+        }
+      }
+    },
+    {
+      "id": "error_invalid_api_key",
+      "endpoint": "lookup",
+      "method": "GET",
+      "path": "/v1.0/",
+      "status": 401,
+      "file": "error_invalid_api_key.json"
+    },
+    {
+      "id": "error_invalid_url",
+      "endpoint": "lookup",
+      "method": "GET",
+      "path": "/v1.0/",
+      "status": 400,
+      "file": "error_invalid_url.json",
+      "request": {
+        "query": {
+          "url": "not a url"
+        }
+      }
+    },
+    {
+      "id": "error_quota_exceeded",
+      "endpoint": "lookup",
+      "method": "GET",
+      "path": "/v1.0/",
+      "status": 403,
+      "file": "error_quota_exceeded.json"
+    },
+    {
+      "id": "error_bulk_quota_exceeded",
+      "endpoint": "bulk_submit",
+      "method": "POST",
+      "path": "/v1.0/bulk",
+      "status": 403,
+      "file": "error_bulk_quota_exceeded.json"
+    },
+    {
+      "id": "error_bulk_id_required",
+      "endpoint": "bulk_poll",
+      "method": "GET",
+      "path": "/v1.0/bulk",
+      "status": 400,
+      "file": "error_bulk_id_required.json"
+    },
+    {
+      "id": "error_expired_bulk_id",
+      "endpoint": "bulk_poll",
+      "method": "GET",
+      "path": "/v1.0/bulk",
+      "status": 410,
+      "file": "error_expired_bulk_id.json",
+      "request": {
+        "query": {
+          "bulk_id": "expired"
+        }
+      }
+    },
+    {
+      "id": "malformed_json",
+      "endpoint": "lookup",
+      "method": "GET",
+      "path": "/v1.0/",
+      "status": 200,
+      "file": "malformed_json.txt"
+    },
+    {
+      "id": "empty_body",
+      "endpoint": "lookup",
+      "method": "GET",
+      "path": "/v1.0/",
+      "status": 502,
+      "file": "empty_body.txt"
+    }
+  ],
+  "revision": 2
+}

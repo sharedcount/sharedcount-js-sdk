@@ -1,0 +1,32 @@
+{
+  "data": {
+    "https://example.org/first?x=1&y=2": {
+      "Facebook": {
+        "comment_plugin_count": 1,
+        "total_count": 10,
+        "og_object": null,
+        "comment_count": 2,
+        "share_count": 3,
+        "reaction_count": 4
+      },
+      "Pinterest": 11
+    },
+    "https://example.org/second#comments": {
+      "Facebook": {
+        "comment_plugin_count": 0,
+        "total_count": 0,
+        "og_object": null,
+        "comment_count": 0,
+        "share_count": 0,
+        "reaction_count": 0
+      },
+      "Pinterest": 0
+    }
+  },
+  "_meta": {
+    "urls_completed": 2,
+    "bulk_id": "5f0c1e2a9b7d4c3e8a1b2c3d4e5f6a7b",
+    "completed": true,
+    "urls_queued": 2
+  }
+}

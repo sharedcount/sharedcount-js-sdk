@@ -1,0 +1,191 @@
+name: Publish to npm
+
+"on":
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (2.0.0 or v2.0.0)
+        required: true
+        type: string
+      confirm:
+        description: Type publish to confirm
+        required: true
+        type: string
+      mode:
+        description: Stage for review or publish directly
+        type: choice
+        required: true
+        default: stage
+        options: [stage, publish]
+
+permissions:
+  contents: read
+
+# Serialize both entry points across all tags.
+concurrency:
+  group: sharedcount-sdk-npm
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.request.outputs.tag }}
+      sha: ${{ steps.verify.outputs.sha }}
+      mode: ${{ steps.request.outputs.mode }}
+    steps:
+      - name: Validate the release or manual request
+        id: request
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+          DRAFT: ${{ github.event.release.draft }}
+          INPUT_TAG: ${{ inputs.tag }}
+          CONFIRM: ${{ inputs.confirm }}
+          INPUT_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          case "$GITHUB_EVENT_NAME" in
+            release)
+              if [[ "$DRAFT" != false || "$PRERELEASE" != false ]]; then
+                echo "::error::Drafts and prereleases are ineligible."
+                exit 1
+              fi
+              tag="$RELEASE_TAG"
+              # Staging keeps npm's 2FA review in place for every GitHub Release.
+              mode=stage
+              ;;
+            workflow_dispatch)
+              # Bash compares case-sensitively, unlike GitHub expressions.
+              if [[ "$GITHUB_REF" != refs/heads/master || "$CONFIRM" != publish ]]; then
+                echo "::error::Run from master and type publish exactly."
+                exit 1
+              fi
+              tag="$INPUT_TAG"
+              mode="$INPUT_MODE"
+              if [[ "$mode" != stage && "$mode" != publish ]]; then
+                echo "::error::Choose stage or publish."
+                exit 1
+              fi
+              ;;
+            *) exit 1 ;;
+          esac
+          if [[ ! "$tag" =~ ^[A-Za-z0-9._-]+$ ]] || ! git check-ref-format "refs/tags/$tag"; then
+            echo "::error::Invalid tag name."
+            exit 1
+          fi
+          printf 'tag=%s\nmode=%s\n' "$tag" "$mode" >> "$GITHUB_OUTPUT"
+
+      # A fully qualified ref prevents a same-named branch from standing in for a tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ steps.request.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify tag, master ancestry and package identity
+        id: verify
+        env:
+          TAG: ${{ steps.request.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git show-ref --verify --quiet "refs/tags/$TAG" || {
+            echo "::error::The requested tag does not exist."
+            exit 1
+          }
+          sha=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          [[ "$sha" == "$(git rev-parse HEAD)" ]] || exit 1
+          # npm provenance identifies the triggering commit, regardless of checkout.
+          if [[ "$sha" != "$GITHUB_SHA" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              echo "::error::For manual runs the tag must point at the current master commit. Otherwise, publish via a GitHub Release on that tag."
+            else
+              echo "::error::The tag no longer matches the release commit."
+            fi
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$sha" refs/remotes/origin/master; then
+            echo "::error::The tagged commit must be on origin/master."
+            exit 1
+          fi
+
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const pkg = JSON.parse(require('node:fs').readFileSync('package.json', 'utf8'));
+          assert.equal(pkg.name, 'sharedcount-sdk');
+          assert.equal(pkg.repository?.url, 'git+https://github.com/sharedcount/sharedcount-js-sdk.git');
+          assert.ok(typeof pkg.version === 'string' && pkg.version.length > 0, 'Missing version');
+          assert.ok([pkg.version, 'v' + pkg.version].includes(process.env.TAG), 'Tag must match package version');
+          NODE
+          # Pin both later jobs to the verified commit even if the tag moves.
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: guard
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [18, 20, 22, 24]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.guard.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm test
+      - run: npm pack --dry-run
+      - name: Install and load the packed CommonJS client
+        run: |
+          package=$(npm pack --silent)
+          consumer=$(mktemp -d)
+          npm install --prefix "$consumer" --ignore-scripts --no-audit "./$package"
+          cd "$consumer" || exit 1
+          node -e 'const Client = require("sharedcount-sdk"); new Client()'
+
+  publish:
+    needs: [guard, test]
+    runs-on: ubuntu-24.04
+    environment: npm
+    # Only this environment-gated job can request an OIDC identity.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.guard.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Ensure npm supports staging
+        run: |
+          version=$(npm --version)
+          echo "npm $version"
+          # dpkg sorts a prerelease before the final version when separated by ~.
+          if dpkg --compare-versions "${version/-/\~}" lt 11.15.0; then
+            npm install -g npm@11.21.2 --ignore-scripts
+            version=$(npm --version)
+            echo "npm $version"
+            dpkg --compare-versions "${version/-/\~}" ge 11.15.0
+          fi
+      - name: Submit to npm via OIDC
+        env:
+          MODE: ${{ needs.guard.outputs.mode }}
+        run: |
+          case "$MODE" in
+            stage) npm stage publish --ignore-scripts ;;
+            publish) npm publish --ignore-scripts ;;
+            *) exit 1 ;;
+          esac

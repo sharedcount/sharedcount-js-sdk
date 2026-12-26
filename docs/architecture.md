@@ -54,4 +54,4 @@ The GitHub Actions workflow runs these checks on Node 18, 20, 22 and 24. It also
 
 ### Before any manual release
 
-Local tests exercise the client's wire format only. Verify the current production host and [SharedCount API contract](https://github.com/sharedcount/sharedcount-hetzner) separately. Review dependency changes and advisories. Use `npm install` to refresh the lockfile when updating dependencies, review the diff and repeat the clean installation and CI checks. This repository has no release or publishing automation.
+Local tests exercise the client's wire format only. Verify the current production host and [SharedCount API contract](https://github.com/sharedcount/sharedcount-hetzner) separately. Review dependency changes and advisories. Use `npm install` to refresh the lockfile when updating dependencies, review the diff and repeat the clean installation and CI checks. See [RELEASING.md](RELEASING.md) for the release workflow and npm publishing instructions.

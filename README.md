@@ -6,19 +6,15 @@ SharedCount serves Facebook and Pinterest counts. The client preserves zero coun
 
 ## Installation
 
-Use Node.js 18 or later. The official npm package is `sharedcount-sdk`. The package named `sharedcount` belongs to an unrelated project.
+Use Node.js 18 or later. This README covers the 2.0.0 checkout. The official npm package is [`sharedcount-sdk`](https://www.npmjs.com/package/sharedcount-sdk). The package named `sharedcount` belongs to an unrelated project.
 
-```sh
-npm install sharedcount-sdk@2.0.0
-```
-
-To try 2.0.0 from a checkout before publication, run `npm pack` in the repository and install the resulting tarball from your application's directory.
+To try 2.0.0 from source, run `npm pack` in the repository and install the resulting tarball from your application's directory.
 
 ```sh
 npm install /path/to/sharedcount-js-sdk/sharedcount-sdk-2.0.0.tgz
 ```
 
-For development in this repository, use `npm ci` and `require('./')` from the checkout root. See the [2.0.0 changelog](https://github.com/sharedcount/sharedcount-js-sdk/blob/master/CHANGELOG.md) for upgrade notes.
+If npm lists 2.0.0, install it with `npm install sharedcount-sdk@2.0.0`. For development in this repository, use `npm ci` and `require('./')` from the checkout root. See the [2.0.0 changelog](https://github.com/sharedcount/sharedcount-js-sdk/blob/master/CHANGELOG.md) for upgrade notes.
 
 ## Look up a URL
 
@@ -66,7 +62,7 @@ The optional third argument sets the per-request deadline in milliseconds, inclu
 | `bulkPost(urls)` | Submit an array of URLs as newline-separated plain text. |
 | `bulkGet(bulkId)` | Check a submitted job once. |
 
-For bulk lookups, await submission before reading `submission.data.bulk_id`. Pass that ID to `client.bulkGet(id)`. A job may still be processing. Your application controls subsequent polls.
+For bulk lookups, await submission and check `submission.data?.bulk_id` for a nonempty string before calling `client.bulkGet(id)`. A successful response can include both a job ID for accepted URLs and `submission.data?.error?.["Failed urls"]` for rejected ones. A job may still be processing. Your application controls subsequent polls.
 
 [examples/index.js](https://github.com/sharedcount/sharedcount-js-sdk/blob/master/examples/index.js) demonstrates all seven methods. Running `node examples/index.js` from a configured checkout makes live calls and can consume quota. The test suite runs separately and needs no credentials.
 
@@ -90,6 +86,6 @@ node --test --experimental-test-coverage
 npm pack --dry-run
 ```
 
-Tests use Node's built-in test runner and a local HTTP stub. CI checks Node 18, 20, 22 and 24 on pushes and pull requests. There is no compilation or publishing step. See [architecture and release notes](https://github.com/sharedcount/sharedcount-js-sdk/blob/master/docs/architecture.md) for the request flow, test isolation and package checks.
+Tests use Node's built-in test runner and a local HTTP stub. On pushes and pull requests, CI tests the client and installs the tarball on Node 18, 20, 22 and 24 without publishing. A separate [release workflow](https://github.com/sharedcount/sharedcount-js-sdk/blob/master/docs/RELEASING.md) stages eligible GitHub Releases for npm review or runs by confirmed manual dispatch. See [architecture and release notes](https://github.com/sharedcount/sharedcount-js-sdk/blob/master/docs/architecture.md) for the request flow, test isolation and package checks.
 
 The package retains its ISC license.
